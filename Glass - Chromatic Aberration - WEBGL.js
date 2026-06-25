@@ -1,4 +1,4 @@
-/* Glass v10.1 ( Chromatic Aberration )
+/* Glass v11.1 ( Chromatic Aberration )
  * Copyright (C) 2026 Harry333_
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -11,9 +11,9 @@
  * * You should have received a copy of the GNU General Public License
  * along with this program. If not, go to <https://www.gnu.org/licenses/gpl-3.0.html>
  */
-// Name: Perfect Hybrid Glass (With Chromatic Aberration)
+// Name: Liquid Glass (With Chromatic Aberration)
 // ID: glassca
-// Description: Advanced WebGL Hybrid Glass effect featuring realistic RGB Chromatic Aberration refraction. High-performance, memory-safe, and infinitely smooth ( may crash the rendering engine if create too much contexts )
+// Description: Advanced WebGL Hybrid Glass v11.1 - Smooth Curved Pixel Stretch with Chromatic Aberration Dispersion.
 // Unsandboxed
 
 (function(Scratch) {
@@ -35,12 +35,12 @@
           {
             opcode: 'applyHybridGlassCA',
             blockType: Scratch.BlockType.COMMAND,
-            text: 'Apply Glass to UI [ID] edge size: [EDGE]px stretch power: [POWER] chromatic amount: [CHROMATIC]',
+            text: 'Apply Glass to UI [ID] edge size: [EDGE] stretch power: [POWER] chromatic amount: [CHROMATIC]',
             arguments: {
               ID: { type: Scratch.ArgumentType.STRING, defaultValue: 'ui1' },
-              EDGE: { type: Scratch.ArgumentType.NUMBER, defaultValue: 40 },
-              POWER: { type: Scratch.ArgumentType.NUMBER, defaultValue: 2.0 },
-              CHROMATIC: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.5 } 
+              EDGE: { type: Scratch.ArgumentType.NUMBER, defaultValue: 25 },
+              POWER: { type: Scratch.ArgumentType.NUMBER, defaultValue: 1.0 },
+              CHROMATIC: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.5 }
             }
           },
           {
@@ -90,19 +90,19 @@
 
       const gl = glassCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: false });
       if (!gl) {
-        console.error('[Glass Error] WebGL not supported!!!!!!!!!!!');
-  return;
-}
+        console.error('[Glass Error] WebGL not supported!');
+        return;
+      }
 
-glassCanvas.addEventListener('webglcontextlost', (e) => {
-  e.preventDefault(); 
-  if (this.renderLoops[id]) cancelAnimationFrame(this.renderLoops[id]);
-}, false);
+      glassCanvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault(); 
+        if (this.renderLoops[id]) cancelAnimationFrame(this.renderLoops[id]);
+      }, false);
 
-glassCanvas.addEventListener('webglcontextrestored', () => {
-  this.removeHybridGlass({ ID: id }); 
-  this.applyHybridGlass(args); 
-}, false);
+      glassCanvas.addEventListener('webglcontextrestored', () => {
+        this.removeHybridGlass({ ID: id }); 
+        this.applyHybridGlass(args); 
+      }, false);
 
       const vsSource = `
         attribute vec2 a_position;
@@ -118,60 +118,104 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
         precision mediump float;
         varying vec2 v_texCoord;
         uniform sampler2D u_stageTexture;
+        uniform sampler2D u_uiTexture;
+        uniform int u_hasUiTexture;
         uniform vec4 u_cropRect;
-        uniform vec2 u_scale;
         uniform float u_edge;
         uniform float u_power;
         uniform float u_chromatic;
-        uniform vec2 u_snapResolution;
 
         void main() {
-          float dLeft = v_texCoord.x;
-          float dRight = 1.0 - v_texCoord.x;
-          float dTop = v_texCoord.y;
-          float dBottom = 1.0 - v_texCoord.y;
+          float originalAlpha = texture2D(u_uiTexture, v_texCoord).a;
+          if (originalAlpha < 0.01) { discard; }
 
-          float minD = min(min(dLeft, dRight), min(dTop, dBottom));
-          float edgeWidthInTex = u_edge / (u_cropRect.z * u_snapResolution.x);
+          vec2 center = vec2(0.5);
+          vec2 toUV = v_texCoord - center;
+          float distToUV = length(toUV);
+          vec2 dir = (distToUV > 0.0001) ? toUV / distToUV : vec2(1.0, 0.0);
+
+          float lowT = distToUV;
+          float highT = 0.707;
           
-          float distortion = 0.0;
-          vec2 normGrad = vec2(0.0);
-
-          if (minD < edgeWidthInTex && minD > 0.0) {
-            float t = minD / edgeWidthInTex;
-            distortion = pow(1.0 - t, u_power);
-
-            if (minD == dLeft) normGrad.x = 1.0;
-            else if (minD == dRight) normGrad.x = -1.0;
-            else if (minD == dTop) normGrad.y = 1.0;
-            else if (minD == dBottom) normGrad.y = -1.0;
+          for (int i = 1; i <= 24; i++) {
+            float sampleT = distToUV + (0.707 - distToUV) * (float(i) / 24.0);
+            vec2 sampleUV = center + dir * sampleT;
+            if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0) {
+              highT = sampleT;
+              break;
+            }
+            if (texture2D(u_uiTexture, sampleUV).a > 0.05) {
+              lowT = sampleT;
+            } else {
+              highT = sampleT;
+              break;
+            }
           }
 
-          vec2 offset = normGrad * distortion * 0.05;
-
-          vec2 offsetR = offset * (1.0 + u_chromatic);
-          vec2 offsetG = offset;
-          vec2 offsetB = offset * (1.0 - u_chromatic);
-
-          vec2 uvR = u_cropRect.xy + (v_texCoord + offsetR) * u_cropRect.zw;
-          vec2 uvG = u_cropRect.xy + (v_texCoord + offsetG) * u_cropRect.zw;
-          vec2 uvB = u_cropRect.xy + (v_texCoord + offsetB) * u_cropRect.zw;
-
-          uvR = clamp(uvR, u_cropRect.xy, u_cropRect.xy + u_cropRect.zw);
-          uvG = clamp(uvG, u_cropRect.xy, u_cropRect.xy + u_cropRect.zw);
-          uvB = clamp(uvB, u_cropRect.xy, u_cropRect.xy + u_cropRect.zw);
-
-          float r = texture2D(u_stageTexture, uvR).r;
-          float g = texture2D(u_stageTexture, uvG).g;
-          float b = texture2D(u_stageTexture, uvB).b;
-          float a = texture2D(u_stageTexture, uvG).a;
-
-          float lighting = distortion * 0.12;
+          for (int j = 0; j < 4; j++) {
+            float midT = (lowT + highT) * 0.5;
+            vec2 sampleUV = center + dir * midT;
+            if (sampleUV.x >= 0.0 && sampleUV.x <= 1.0 && sampleUV.y >= 0.0 && sampleUV.y <= 1.0 && texture2D(u_uiTexture, sampleUV).a > 0.05) {
+              lowT = midT;
+            } else {
+              highT = midT;
+            }
+          }
           
-          gl_FragColor = vec4(vec3(r, g, b) + lighting, a);
+          float borderT = lowT;
+          float baseScale = clamp(1.0 - (u_edge / 100.0), 0.05, 0.99);
+
+          float scaleR = clamp(baseScale - u_chromatic * 0.025, 0.01, 0.99);
+          float scaleG = baseScale;
+          float scaleB = clamp(baseScale + u_chromatic * 0.025, 0.01, 0.99);
+
+          float snapR = borderT * scaleR;
+          float snapG = borderT * scaleG;
+          float snapB = borderT * scaleB;
+
+          float transR = max((borderT - snapR) * 0.15, 0.005);
+          float transG = max((borderT - snapG) * 0.15, 0.005);
+          float transB = max((borderT - snapB) * 0.15, 0.005);
+
+          vec2 uvR = v_texCoord;
+          vec2 uvG = v_texCoord;
+          vec2 uvB = v_texCoord;
+
+          // Xử lý kéo cong mượt cho kênh Đỏ
+          if (distToUV > (snapR - transR)) {
+            float t = smoothstep(snapR - transR, snapR + transR, distToUV);
+            uvR = center + dir * mix(distToUV, snapR, pow(t, 1.6) * u_power);
+          }
+          // Xử lý kéo cong mượt cho kênh Xanh lá
+          if (distToUV > (snapG - transG)) {
+            float t = smoothstep(snapG - transG, snapG + transG, distToUV);
+            uvG = center + dir * mix(distToUV, snapG, pow(t, 1.6) * u_power);
+          }
+          // Xử lý kéo cong mượt cho kênh Xanh dương
+          if (distToUV > (snapB - transB)) {
+            float t = smoothstep(snapB - transB, snapB + transB, distToUV);
+            uvB = center + dir * mix(distToUV, snapB, pow(t, 1.6) * u_power);
+          }
+
+          vec2 stageUvR = clamp(u_cropRect.xy + uvR * u_cropRect.zw, vec2(0.001), vec2(0.999));
+          vec2 stageUvG = clamp(u_cropRect.xy + uvG * u_cropRect.zw, vec2(0.001), vec2(0.999));
+          vec2 stageUvB = clamp(u_cropRect.xy + uvB * u_cropRect.zw, vec2(0.001), vec2(0.999));
+
+          float r = texture2D(u_stageTexture, stageUvR).r;
+          float g = texture2D(u_stageTexture, stageUvG).g;
+          float b = texture2D(u_stageTexture, stageUvB).b;
+
+          float specular = 0.0;
+          if (distToUV > snapG) {
+            float tStretch = (distToUV - snapG) / max(borderT - snapG, 0.001);
+            specular = pow(tStretch, 4.0) * 0.12 * u_power;
+          }
+
+          gl_FragColor = vec4(vec3(r, g, b) + specular, originalAlpha);
         }
       `;
 
+      // Khởi tạo WebGL Boilerplate giữ nguyên...
       const vs = gl.createShader(gl.VERTEX_SHADER);
       gl.shaderSource(vs, vsSource);
       gl.compileShader(vs);
@@ -187,12 +231,12 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
       const attribs = { position: gl.getAttribLocation(program, 'a_position') };
       const uniforms = {
         stageTexture: gl.getUniformLocation(program, 'u_stageTexture'),
+        uiTexture: gl.getUniformLocation(program, 'u_uiTexture'),
+        hasUiTexture: gl.getUniformLocation(program, 'u_hasUiTexture'),
         cropRect: gl.getUniformLocation(program, 'u_cropRect'),
-        scale: gl.getUniformLocation(program, 'u_scale'),
         edge: gl.getUniformLocation(program, 'u_edge'),
         power: gl.getUniformLocation(program, 'u_power'),
-        chromatic: gl.getUniformLocation(program, 'u_chromatic'),
-        snapResolution: gl.getUniformLocation(program, 'u_snapResolution')
+        chromatic: gl.getUniformLocation(program, 'u_chromatic')
       };
 
       const positionBuffer = gl.createBuffer();
@@ -202,14 +246,29 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
         -1,  1,  1, -1,  1,  1
       ]), gl.STATIC_DRAW);
 
-      const texture = gl.createTexture();
+      const stageTexture = gl.createTexture();
+      const uiTexture = gl.createTexture();
 
-      this.glResources[id] = { program, attribs, uniforms, positionBuffer, texture };
+      this.glResources[id] = { program, attribs, uniforms, positionBuffer, stageTexture, uiTexture };
 
       const render = () => {
         if (!this.activeGlass[id] || !window.hybridUI.elements[id]) {
           this.removeHybridGlass({ ID: id });
           return;
+        }
+
+        if (uiImg.tagName === 'IMG' && uiImg.src) {
+          const currentMaskUrl = `url("${uiImg.src}")`;
+          if (glassCanvas.style.webkitMaskImage !== currentMaskUrl) {
+            Object.assign(glassCanvas.style, {
+              webkitMaskImage: currentMaskUrl,
+              maskImage: currentMaskUrl,
+              webkitMaskSize: '100% 100%',
+              maskSize: '100% 100%',
+              webkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat'
+            });
+          }
         }
 
         if (glassCanvas.style.left !== uiImg.style.left || glassCanvas.style.top !== uiImg.style.top) {
@@ -232,6 +291,11 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
           gl.viewport(0, 0, glassCanvas.width, glassCanvas.height);
         }
 
+        if (glassCanvas.width === 0 || glassCanvas.height === 0) {
+          this.renderLoops[id] = requestAnimationFrame(render);
+          return;
+        }
+
         const srcX = (rect.left - stageRect.left) / stageRect.width;
         const srcY = (rect.top - stageRect.top) / stageRect.height;
         const srcW = rect.width / stageRect.width;
@@ -240,24 +304,40 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
         const E = parseFloat(glassCanvas.dataset.edge);
         const P = parseFloat(glassCanvas.dataset.power);
         const C = parseFloat(glassCanvas.dataset.chromatic);
-        const scaleX = parseFloat(uiImg.dataset.scrSize || 100) / 100;
 
         gl.useProgram(program);
 
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.bindTexture(gl.TEXTURE_2D, stageTexture);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, stageCanvas);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.uniform1i(uniforms.stageTexture, 0);
 
+        let boundSuccess = 0;
+        if (uiImg.tagName === 'CANVAS' || (uiImg.tagName === 'IMG' && uiImg.complete && uiImg.naturalWidth > 0)) {
+          try {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, uiTexture);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uiImg);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.uniform1i(uniforms.uiTexture, 1);
+            boundSuccess = 1;
+          } catch (e) {
+            boundSuccess = 0;
+          }
+        }
+
+        gl.uniform1i(uniforms.hasUiTexture, boundSuccess);
         gl.uniform4f(uniforms.cropRect, srcX, srcY, srcW, srcH);
-        gl.uniform2f(uniforms.scale, scaleX, scaleX);
         gl.uniform1f(uniforms.edge, E);
         gl.uniform1f(uniforms.power, P);
         gl.uniform1f(uniforms.chromatic, C);
-        gl.uniform2f(uniforms.snapResolution, stageCanvas.width, stageCanvas.height);
 
         gl.enableVertexAttribArray(attribs.position);
         gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
@@ -284,7 +364,8 @@ glassCanvas.addEventListener('webglcontextrestored', () => {
         const gl = canvas.getContext('webgl');
         if (gl && this.glResources[id]) {
           const res = this.glResources[id];
-          gl.deleteTexture(res.texture);
+          gl.deleteTexture(res.stageTexture);
+          gl.deleteTexture(res.uiTexture);
           gl.deleteBuffer(res.positionBuffer);
           gl.deleteShader(gl.getAttachedShaders(res.program, gl.VERTEX_SHADER)[0]);
           gl.deleteShader(gl.getAttachedShaders(res.program, gl.FRAGMENT_SHADER)[0]);
